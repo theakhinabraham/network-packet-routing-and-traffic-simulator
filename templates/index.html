@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Network Packet Routing Simulator</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 1050px; margin: 20px auto; padding: 0 15px; color: #222; }
+    h1 { font-size: 24px; }
+    h2 { font-size: 17px; margin: 0 0 10px; }
+    .columns { display: grid; grid-template-columns: 2fr 1fr; gap: 15px; }
+    .box { border: 1px solid #ccc; border-radius: 6px; padding: 14px; margin-bottom: 15px; }
+    .scroll { max-height: 260px; overflow-y: auto; }
+    form { margin-bottom: 8px; }
+    .inline { display: inline; }
+    label { display: block; margin-bottom: 8px; }
+    button { padding: 6px 12px; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 5px; text-align: left; }
+    .Delivered { color: green; }
+    .Dropped { color: #c00; }
+    svg { width: 100%; }
+    svg text { text-anchor: middle; font-size: 13px; }
+  </style>
+</head>
+<body>
+{% macro router_options(selected) %}
+  {% for name in positions %}
+  <option {{ "selected" if name == selected }}>{{ name }}</option>
+  {% endfor %}
+{% endmacro %}
+
+<h1>Network Packet Routing and Traffic Simulator</h1>
+<p>
+  Time: <b>{{ sim.time }}</b> |
+  Packets: <b>{{ sim.packets|length }}</b> |
+  Waiting: <b>{{ sim.count("Waiting") }}</b> |
+  Delivered: <b>{{ sim.count("Delivered") }}</b> |
+  Dropped: <b>{{ sim.count("Dropped") }}</b>
+</p>
+<form class="inline" method="post" action="/step"><button>Next step</button></form>
+<form class="inline" method="post" action="/reset"><button>Reset</button></form>
+<br><br>
+
+<div class="columns">
+  <div>
+    <div class="box">
+      <h2>Network (Graph)</h2>
+      <svg viewBox="0 0 620 320">
+        {% for a, b, latency in sim.graph.edges() %}
+        {% set x1, y1 = positions[a] %}
+        {% set x2, y2 = positions[b] %}
+        <line x1="{{ x1 }}" y1="{{ y1 }}" x2="{{ x2 }}" y2="{{ y2 }}" stroke="#999" stroke-width="2"/>
+        <text x="{{ (x1 + x2) / 2 }}" y="{{ (y1 + y2) / 2 - 5 }}" stroke="white" stroke-width="4" paint-order="stroke">{{ latency }} ms</text>
+        {% endfor %}
+        {% for name, (x, y) in positions.items() %}
+        {% set count = sim.routers[name].packet_count() %}
+        <circle cx="{{ x }}" cy="{{ y }}" r="26" stroke="#333" fill="{{ '#f5a3a3' if count >= capacity else '#ffe08a' if count else '#b9e6c0' }}"/>
+        <text x="{{ x }}" y="{{ y }}" font-weight="bold">{{ name }}</text>
+        <text x="{{ x }}" y="{{ y + 15 }}">{{ count }}/{{ capacity }}</text>
+        {% endfor %}
+      </svg>
+      <small>Green = empty, yellow = has packets, red = full (new packets are dropped)</small>
+    </div>
+
+    <div class="box scroll">
+      <h2>Packets</h2>
+      <table>
+        <tr><th>Packet</th><th>Priority</th><th>Route</th><th>Now at</th><th>Latency</th><th>Status</th></tr>
+        {% for p in sim.packets|reverse %}
+        <tr>
+          <td>P{{ p.number }}</td>
+          <td>{{ priorities[p.priority] }}</td>
+          <td>{{ p.route|join(" → ") or p.source ~ " to " ~ p.destination }}</td>
+          <td>{{ p.route[p.position] if p.route else "-" }}</td>
+          <td>{{ p.latency }} ms</td>
+          <td class="{{ p.status }}">{{ p.status }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+
+  <div>
+    <div class="box">
+      <h2>Send a packet</h2>
+      <form method="post" action="/send">
+        <label>From <select name="source">{{ router_options(source) }}</select>
+          to <select name="destination">{{ router_options(destination) }}</select></label>
+        <label>Priority <select name="priority">
+          {% for number, name in priorities.items() %}
+          <option value="{{ number }}">{{ name }}</option>
+          {% endfor %}
+        </select></label>
+        <label>Algorithm <select name="algorithm"><option>Dijkstra</option><option>BFS</option></select></label>
+        <button>Send</button>
+        <button formaction="/random">Send 10 random</button>
+        <button formaction="/" formmethod="get">Compare routes</button>
+      </form>
+    </div>
+
+    <div class="box">
+      <h2>Routes from {{ source }} to {{ destination }}</h2>
+      {% for name, path, latency in routes %}
+      <p><b>{{ name }}:</b>
+        {% if path %}{{ path|join(" → ") }}<br>{{ path|length - 1 }} hops, {{ latency }} ms
+        {% else %}no route{% endif %}</p>
+      {% endfor %}
+    </div>
+
+    <div class="box">
+      <h2>Change a link</h2>
+      <form method="post" action="/link">
+        <label><select name="a">{{ router_options("R1") }}</select>
+          to <select name="b">{{ router_options("R2") }}</select></label>
+        <label>Latency <input type="number" name="latency" value="5" min="1" max="99" required> ms</label>
+        <button name="action" value="add">Add / update</button>
+        <button name="action" value="remove">Remove</button>
+      </form>
+    </div>
+
+    <div class="box scroll">
+      <h2>Activity log (Linked List)</h2>
+      {% for line in sim.log.to_list() %}
+      <div><small>{{ line }}</small></div>
+      {% else %}
+      <small>Nothing yet. Send a packet, then press Next step.</small>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+</body>
+</html>
