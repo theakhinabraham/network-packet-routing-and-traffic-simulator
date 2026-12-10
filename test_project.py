@@ -1,5 +1,3 @@
-"""Run with: python -m unittest"""
-
 import unittest
 
 from network import bfs
@@ -30,7 +28,7 @@ class QueueTest(unittest.TestCase):
             queue.enqueue(item)
         queue.dequeue()
         queue.dequeue()
-        queue.enqueue(4)  # written at index 0
+        queue.enqueue(4)
         self.assertEqual(queue.items, [4, None, 3])
         self.assertEqual((queue.front, queue.rear()), (2, 0))
         self.assertEqual(queue.to_list(), [3, 4])

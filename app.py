@@ -1,5 +1,3 @@
-"""Web server for the simulator. Run with: python app.py"""
-
 from flask import Flask, abort, jsonify, render_template, request
 
 from network import ROUTERS

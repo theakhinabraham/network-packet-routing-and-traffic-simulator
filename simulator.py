@@ -1,5 +1,3 @@
-"""The traffic simulation. Every router stores waiting packets in a Queue."""
-
 import random
 
 from network import LINKS, ROUTERS, bfs
@@ -14,7 +12,7 @@ class Packet:
         self.number = number
         self.source = source
         self.destination = destination
-        self.created = created  # the tick when the packet was made
+        self.created = created
         self.hops = 0
 
 
@@ -29,23 +27,21 @@ class Router:
 class Simulator:
     def __init__(self, capacity=5, rate=1, traffic=2, seed=None):
         self.random = random.Random(seed)
-        self.capacity = capacity  # buffer size of every router
-        self.rate = rate          # packets each router sends per tick
-        self.traffic = traffic    # random packets created per tick
+        self.capacity = capacity
+        self.rate = rate
+        self.traffic = traffic
         self.time = 0
         self.next_number = 1
         self.routers = {name: Router(name, capacity) for name in ROUTERS}
-        self.links = {link: True for link in LINKS}  # link -> is it up?
+        self.links = {link: True for link in LINKS}
         self.generated = self.delivered = self.dropped = 0
         self.total_delay = 0
         self.history = []
         self.log = []
-        self.events = []  # what happened in the last action, for animation
+        self.events = []
 
-    # ---------- routing ----------
 
     def neighbours(self):
-        """Which routers each router can reach through links that are up."""
         result = {name: [] for name in ROUTERS}
         for (a, b), up in self.links.items():
             if up:
@@ -64,10 +60,8 @@ class Simulator:
         state = "up" if self.links[link] else "down"
         self.write_log("link", f"Link {a}–{b} is {state}")
 
-    # ---------- packets ----------
 
     def send(self, source, destination, count=1):
-        """Create packets by hand (outside of a tick)."""
         self.events = []
         for _ in range(count):
             self.new_packet(source, destination)
@@ -82,7 +76,6 @@ class Simulator:
         self.store(packet, source)
 
     def store(self, packet, router_name):
-        """Put a packet in a router's queue, or drop it if the queue is full."""
         router = self.routers[router_name]
         if router.buffer.is_full():
             router.dropped += 1
@@ -95,7 +88,6 @@ class Simulator:
         self.events.append({"type": "drop", "id": packet.number, "at": at})
         self.write_log("drop", f"P{packet.number} dropped: {reason}")
 
-    # ---------- one tick of time ----------
 
     def step(self):
         self.time += 1
@@ -103,7 +95,6 @@ class Simulator:
         dropped_before = self.dropped
         delivered_before = self.delivered
 
-        # 1. Every router takes packets from the front of its queue
         leaving = []
         for router in self.routers.values():
             for _ in range(self.rate):
@@ -111,8 +102,6 @@ class Simulator:
                     break
                 leaving.append((router.buffer.dequeue(), router.name))
 
-        # 2. Each packet moves one hop along the current shortest route.
-        #    (Done after step 1, so a packet moves only one hop per tick.)
         for packet, here in leaving:
             route, _ = self.find_route(here, packet.destination)
             if route is None:
@@ -135,7 +124,6 @@ class Simulator:
             else:
                 self.store(packet, following)
 
-        # 3. New random traffic joins the queues and leaves next tick
         names = list(ROUTERS)
         for _ in range(self.traffic):
             source, destination = self.random.sample(names, 2)
@@ -148,10 +136,8 @@ class Simulator:
         })
         self.history = self.history[-HISTORY_LENGTH:]
 
-    # ---------- settings and helpers ----------
 
     def set_capacity(self, capacity):
-        """Give every router a new queue, keeping packets that still fit."""
         self.capacity = capacity
         for router in self.routers.values():
             waiting = router.buffer.to_list()
@@ -167,7 +153,6 @@ class Simulator:
         del self.log[LOG_LENGTH:]
 
     def state(self):
-        """Everything the web page needs, as plain data."""
         routers = []
         for name, (x, y) in ROUTERS.items():
             r = self.routers[name]

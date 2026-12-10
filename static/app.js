@@ -1,6 +1,3 @@
-// Front end of the simulator. All simulation logic lives in Python;
-// this file only draws the state the server sends and animates packets.
-
 const NS = "http://www.w3.org/2000/svg";
 const COLORS = ["#6ea8ff", "#3ddc97", "#ffb547", "#ff7ab6", "#b48cff", "#4dd4e6", "#ff8c5a", "#c6e05a"];
 const RADIUS = 30;
@@ -12,8 +9,6 @@ let playing = false;
 let busy = false;
 let tickMs = 650;
 let routePath = null;
-
-// ---------- talking to the server ----------
 
 async function api(path, body) {
   const response = await fetch(path, {
@@ -30,7 +25,6 @@ async function api(path, body) {
 }
 
 async function run(action) {
-  // Runs one action at a time so animations do not overlap
   while (busy) await sleep(20);
   busy = true;
   try { await action(); }
@@ -57,8 +51,6 @@ function toast(message) {
   box.timer = setTimeout(() => box.classList.remove("show"), 2500);
 }
 
-// ---------- drawing ----------
-
 function render(newState) {
   state = newState;
   $("time").textContent = state.time;
@@ -80,7 +72,7 @@ function renderStats() {
     if (node.textContent !== String(value)) {
       node.textContent = value;
       node.classList.remove("bump");
-      void node.offsetWidth; // restart the animation
+      void node.offsetWidth;
       node.classList.add("bump");
     }
   }
@@ -112,7 +104,6 @@ function renderNodes() {
                         transform: `translate(${r.x},${r.y})` }, group);
     g.addEventListener("click", () => { selected = r.name; renderNodes(); renderInspector(); });
 
-    // Ring around the router shows how full its queue is
     const fill = r.size / r.capacity;
     const ringColor = fill >= 1 ? "var(--bad)" : fill >= 0.6 ? "var(--warn)" : "var(--good)";
     el("circle", { r: RADIUS + 6, class: "ring-bg" }, g);
@@ -124,7 +115,6 @@ function renderNodes() {
     el("text", { y: -1, class: "name" }, g).textContent = r.name;
     el("text", { y: 14, class: "count" }, g).textContent = `${r.size}/${r.capacity}`;
 
-    // Small boxes under the router: the queue from front (left) to rear (right)
     const size = 10, gap = 3;
     const width = r.capacity * (size + gap) - gap;
     for (let i = 0; i < r.capacity; i++) {
@@ -155,7 +145,7 @@ function renderInspector() {
     let pointer = "";
     if (r.size > 0 && index === r.front) pointer += '<span class="f">F</span>';
     if (r.size > 0 && index === r.rear) pointer += '<span class="r">R</span>';
-    const position = (index - r.front + r.capacity) % r.capacity; // place in line
+    const position = (index - r.front + r.capacity) % r.capacity;
     const color = packet === null ? "" : `background:${colorOf(r.colors[position])}`;
     cell.innerHTML = `<div class="idx">[${index}]</div>
       <div class="box ${packet === null ? "" : "full"}" style="${color}">${packet === null ? "empty" : "P" + packet}</div>
@@ -216,8 +206,6 @@ function renderSettings() {
   $("v-rate").textContent = `${s.rate} packet${s.rate > 1 ? "s" : ""} / tick`;
 }
 
-// ---------- animation ----------
-
 function pulse(at, color) {
   const r = routerByName(at);
   const ring = el("circle", { cx: r.x, cy: r.y, r: RADIUS, class: "pulse", stroke: color }, $("g-fx"));
@@ -259,8 +247,6 @@ function showEffects(events) {
     if (e.type === "drop") pulse(e.at, "var(--bad)");
   }
 }
-
-// ---------- actions ----------
 
 function step() {
   return run(async () => {
@@ -324,8 +310,6 @@ function saveSettings() {
     rate: Number($("rate").value),
   })));
 }
-
-// ---------- start up ----------
 
 function setup() {
   const names = state.routers.map((r) => r.name);
