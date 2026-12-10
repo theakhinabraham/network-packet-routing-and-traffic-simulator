@@ -1,116 +1,200 @@
-"""The network simulation: routers, packets and what happens in each step."""
+"""The traffic simulation. Every router stores waiting packets in a Queue."""
 
 import random
 
-from data_structures import Graph, LinkedList, PriorityQueue, Queue
-from routing import bfs, dijkstra
+from network import LINKS, ROUTERS, bfs
+from packet_queue import Queue
 
-BUFFER_CAPACITY = 5
-PRIORITIES = {1: "High", 2: "Medium", 3: "Low"}
-ROUTERS = ["R1", "R2", "R3", "R4", "R5", "R6"]
-LINKS = [  # (router, router, latency in ms)
-    ("R1", "R2", 4), ("R1", "R4", 3), ("R2", "R3", 5), ("R2", "R4", 7),
-    ("R2", "R6", 15), ("R3", "R5", 1), ("R3", "R6", 6), ("R4", "R5", 2),
-    ("R5", "R6", 4),
-]
+HISTORY_LENGTH = 60
+LOG_LENGTH = 80
 
 
 class Packet:
-    def __init__(self, number, source, destination, priority):
+    def __init__(self, number, source, destination, created):
         self.number = number
         self.source = source
         self.destination = destination
-        self.priority = priority
-        self.route = []
-        self.position = 0  # index of the current router in the route
-        self.latency = 0
-        self.status = "Waiting"
+        self.created = created  # the tick when the packet was made
+        self.hops = 0
 
 
 class Router:
-    def __init__(self, name):
+    def __init__(self, name, capacity):
         self.name = name
-        self.buffer = Queue()             # packets that have just arrived
-        self.scheduler = PriorityQueue()  # packets ordered by priority
-
-    def packet_count(self):
-        return self.buffer.size + len(self.scheduler.heap)
+        self.buffer = Queue(capacity)
+        self.forwarded = 0
+        self.dropped = 0
 
 
 class Simulator:
-    def __init__(self):
+    def __init__(self, capacity=5, rate=1, traffic=2, seed=None):
+        self.random = random.Random(seed)
+        self.capacity = capacity  # buffer size of every router
+        self.rate = rate          # packets each router sends per tick
+        self.traffic = traffic    # random packets created per tick
         self.time = 0
-        self.packets = []
-        self.log = LinkedList()
-        self.graph = Graph()
-        self.routers = {}
-        for name in ROUTERS:
-            self.graph.add_vertex(name)
-            self.routers[name] = Router(name)
-        for a, b, latency in LINKS:
-            self.graph.add_edge(a, b, latency)
+        self.next_number = 1
+        self.routers = {name: Router(name, capacity) for name in ROUTERS}
+        self.links = {link: True for link in LINKS}  # link -> is it up?
+        self.generated = self.delivered = self.dropped = 0
+        self.total_delay = 0
+        self.history = []
+        self.log = []
+        self.events = []  # what happened in the last action, for animation
 
-    def send_packet(self, source, destination, priority, algorithm):
-        """Create a packet, find its route and place it in the first router."""
-        packet = Packet(len(self.packets) + 1, source, destination, priority)
-        self.packets.append(packet)
-        find_route = bfs if algorithm == "BFS" else dijkstra
-        route = find_route(self.graph, source, destination)
-        if route is None:
-            self.drop(packet, "no route")
-            return
-        packet.route = route
-        self.write_log(f"P{packet.number} created, route {' → '.join(route)}")
-        self.arrive(packet)
+    # ---------- routing ----------
 
-    def send_random_packets(self, count, algorithm):
+    def neighbours(self):
+        """Which routers each router can reach through links that are up."""
+        result = {name: [] for name in ROUTERS}
+        for (a, b), up in self.links.items():
+            if up:
+                result[a].append(b)
+                result[b].append(a)
+        for name in result:
+            result[name].sort()
+        return result
+
+    def find_route(self, source, destination):
+        return bfs(self.neighbours(), source, destination)
+
+    def toggle_link(self, a, b):
+        link = (a, b) if (a, b) in self.links else (b, a)
+        self.links[link] = not self.links[link]
+        state = "up" if self.links[link] else "down"
+        self.write_log("link", f"Link {a}–{b} is {state}")
+
+    # ---------- packets ----------
+
+    def send(self, source, destination, count=1):
+        """Create packets by hand (outside of a tick)."""
+        self.events = []
         for _ in range(count):
-            source, destination = random.sample(ROUTERS, 2)
-            priority = random.choice(list(PRIORITIES))
-            self.send_packet(source, destination, priority, algorithm)
+            self.new_packet(source, destination)
 
-    def step(self):
-        """One time step: every router sends its most important packet."""
-        self.time += 1
-        sent = []
-        for router in self.routers.values():
-            while not router.buffer.is_empty():
-                packet = router.buffer.dequeue()
-                router.scheduler.insert(packet.priority, packet)
-            if not router.scheduler.is_empty():
-                _, packet = router.scheduler.remove_min()
-                sent.append(packet)
+    def new_packet(self, source, destination):
+        packet = Packet(self.next_number, source, destination, self.time)
+        self.next_number += 1
+        self.generated += 1
+        self.events.append({"type": "new", "id": packet.number,
+                            "at": source, "to": destination})
+        self.write_log("new", f"P{packet.number} created at {source} for {destination}")
+        self.store(packet, source)
 
-        # Packets arrive after all routers have sent, so each moves only one hop
-        for packet in sent:
-            current = packet.route[packet.position]
-            following = packet.route[packet.position + 1]
-            if not self.graph.has_edge(current, following):
-                self.drop(packet, f"link {current}-{following} was removed")
-                continue
-            packet.latency += self.graph.adjacent[current][following]
-            packet.position += 1
-            self.write_log(f"P{packet.number} moved {current} → {following}")
-            self.arrive(packet)
-
-    def arrive(self, packet):
-        """Deliver the packet, store it in the router's buffer, or drop it."""
-        name = packet.route[packet.position]
-        router = self.routers[name]
-        if name == packet.destination:
-            packet.status = "Delivered"
-            self.write_log(f"P{packet.number} delivered in {packet.latency} ms")
-        elif router.packet_count() >= BUFFER_CAPACITY:
-            self.drop(packet, f"{name} is full")
+    def store(self, packet, router_name):
+        """Put a packet in a router's queue, or drop it if the queue is full."""
+        router = self.routers[router_name]
+        if router.buffer.is_full():
+            router.dropped += 1
+            self.drop(packet, router_name, f"{router_name} queue full")
         else:
             router.buffer.enqueue(packet)
 
-    def drop(self, packet, reason):
-        packet.status = "Dropped"
-        self.write_log(f"P{packet.number} dropped: {reason}")
+    def drop(self, packet, at, reason):
+        self.dropped += 1
+        self.events.append({"type": "drop", "id": packet.number, "at": at})
+        self.write_log("drop", f"P{packet.number} dropped: {reason}")
 
-    def write_log(self, message):
-        self.log.insert_front(f"[{self.time}] {message}")
+    # ---------- one tick of time ----------
 
-    def count(self, status):
-        return sum(packet.status == status for packet in self.packets)
+    def step(self):
+        self.time += 1
+        self.events = []
+        dropped_before = self.dropped
+        delivered_before = self.delivered
+
+        # 1. Every router takes packets from the front of its queue
+        leaving = []
+        for router in self.routers.values():
+            for _ in range(self.rate):
+                if router.buffer.is_empty():
+                    break
+                leaving.append((router.buffer.dequeue(), router.name))
+
+        # 2. Each packet moves one hop along the current shortest route.
+        #    (Done after step 1, so a packet moves only one hop per tick.)
+        for packet, here in leaving:
+            route, _ = self.find_route(here, packet.destination)
+            if route is None:
+                self.drop(packet, here, f"no route from {here}")
+                continue
+            following = route[1]
+            packet.hops += 1
+            self.routers[here].forwarded += 1
+            self.events.append({"type": "move", "id": packet.number,
+                                "from": here, "to": following,
+                                "dest": packet.destination})
+            if following == packet.destination:
+                self.delivered += 1
+                delay = self.time - packet.created
+                self.total_delay += delay
+                self.events.append({"type": "deliver", "id": packet.number,
+                                    "at": following})
+                self.write_log("deliver", f"P{packet.number} delivered to "
+                               f"{following} in {delay} ticks, {packet.hops} hop(s)")
+            else:
+                self.store(packet, following)
+
+        # 3. New random traffic joins the queues and leaves next tick
+        names = list(ROUTERS)
+        for _ in range(self.traffic):
+            source, destination = self.random.sample(names, 2)
+            self.new_packet(source, destination)
+
+        self.history.append({
+            "waiting": self.waiting(),
+            "dropped": self.dropped - dropped_before,
+            "delivered": self.delivered - delivered_before,
+        })
+        self.history = self.history[-HISTORY_LENGTH:]
+
+    # ---------- settings and helpers ----------
+
+    def set_capacity(self, capacity):
+        """Give every router a new queue, keeping packets that still fit."""
+        self.capacity = capacity
+        for router in self.routers.values():
+            waiting = router.buffer.to_list()
+            router.buffer = Queue(capacity)
+            for packet in waiting:
+                self.store(packet, router.name)
+
+    def waiting(self):
+        return sum(r.buffer.size for r in self.routers.values())
+
+    def write_log(self, kind, message):
+        self.log.insert(0, {"time": self.time, "kind": kind, "text": message})
+        del self.log[LOG_LENGTH:]
+
+    def state(self):
+        """Everything the web page needs, as plain data."""
+        routers = []
+        for name, (x, y) in ROUTERS.items():
+            r = self.routers[name]
+            routers.append({
+                "name": name, "x": x, "y": y,
+                "queue": [p.number for p in r.buffer.to_list()],
+                "colors": [p.destination for p in r.buffer.to_list()],
+                "array": [p.number if p else None for p in r.buffer.items],
+                "front": r.buffer.front, "rear": r.buffer.rear(),
+                "size": r.buffer.size, "capacity": r.buffer.capacity,
+                "forwarded": r.forwarded, "dropped": r.dropped,
+            })
+        finished = self.delivered + self.dropped
+        return {
+            "time": self.time,
+            "settings": {"capacity": self.capacity, "rate": self.rate,
+                         "traffic": self.traffic},
+            "routers": routers,
+            "links": [{"a": a, "b": b, "up": up}
+                      for (a, b), up in self.links.items()],
+            "stats": {
+                "generated": self.generated, "delivered": self.delivered,
+                "dropped": self.dropped, "waiting": self.waiting(),
+                "delay": round(self.total_delay / self.delivered, 1) if self.delivered else 0,
+                "rate": round(100 * self.delivered / finished) if finished else 0,
+            },
+            "history": self.history,
+            "log": self.log,
+            "events": self.events,
+        }

@@ -2,131 +2,135 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Network Packet Routing Simulator</title>
-  <style>
-    body { font-family: Arial, sans-serif; max-width: 1050px; margin: 20px auto; padding: 0 15px; color: #222; }
-    h1 { font-size: 24px; }
-    h2 { font-size: 17px; margin: 0 0 10px; }
-    .columns { display: grid; grid-template-columns: 2fr 1fr; gap: 15px; }
-    .box { border: 1px solid #ccc; border-radius: 6px; padding: 14px; margin-bottom: 15px; }
-    .scroll { max-height: 260px; overflow-y: auto; }
-    form { margin-bottom: 8px; }
-    .inline { display: inline; }
-    label { display: block; margin-bottom: 8px; }
-    button { padding: 6px 12px; cursor: pointer; }
-    table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    th, td { border-bottom: 1px solid #ddd; padding: 5px; text-align: left; }
-    .Delivered { color: green; }
-    .Dropped { color: #c00; }
-    svg { width: 100%; }
-    svg text { text-anchor: middle; font-size: 13px; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Packet Routing &amp; Traffic Simulator</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-{% macro router_options(selected) %}
-  {% for name in positions %}
-  <option {{ "selected" if name == selected }}>{{ name }}</option>
-  {% endfor %}
-{% endmacro %}
-
-<h1>Network Packet Routing and Traffic Simulator</h1>
-<p>
-  Time: <b>{{ sim.time }}</b> |
-  Packets: <b>{{ sim.packets|length }}</b> |
-  Waiting: <b>{{ sim.count("Waiting") }}</b> |
-  Delivered: <b>{{ sim.count("Delivered") }}</b> |
-  Dropped: <b>{{ sim.count("Dropped") }}</b>
-</p>
-<form class="inline" method="post" action="/step"><button>Next step</button></form>
-<form class="inline" method="post" action="/reset"><button>Reset</button></form>
-<br><br>
-
-<div class="columns">
-  <div>
-    <div class="box">
-      <h2>Network (Graph)</h2>
-      <svg viewBox="0 0 620 320">
-        {% for a, b, latency in sim.graph.edges() %}
-        {% set x1, y1 = positions[a] %}
-        {% set x2, y2 = positions[b] %}
-        <line x1="{{ x1 }}" y1="{{ y1 }}" x2="{{ x2 }}" y2="{{ y2 }}" stroke="#999" stroke-width="2"/>
-        <text x="{{ (x1 + x2) / 2 }}" y="{{ (y1 + y2) / 2 - 5 }}" stroke="white" stroke-width="4" paint-order="stroke">{{ latency }} ms</text>
-        {% endfor %}
-        {% for name, (x, y) in positions.items() %}
-        {% set count = sim.routers[name].packet_count() %}
-        <circle cx="{{ x }}" cy="{{ y }}" r="26" stroke="#333" fill="{{ '#f5a3a3' if count >= capacity else '#ffe08a' if count else '#b9e6c0' }}"/>
-        <text x="{{ x }}" y="{{ y }}" font-weight="bold">{{ name }}</text>
-        <text x="{{ x }}" y="{{ y + 15 }}">{{ count }}/{{ capacity }}</text>
-        {% endfor %}
-      </svg>
-      <small>Green = empty, yellow = has packets, red = full (new packets are dropped)</small>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo">
+      <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M7.2 11 16.8 6M7.2 13l9.6 5"/></svg>
     </div>
-
-    <div class="box scroll">
-      <h2>Packets</h2>
-      <table>
-        <tr><th>Packet</th><th>Priority</th><th>Route</th><th>Now at</th><th>Latency</th><th>Status</th></tr>
-        {% for p in sim.packets|reverse %}
-        <tr>
-          <td>P{{ p.number }}</td>
-          <td>{{ priorities[p.priority] }}</td>
-          <td>{{ p.route|join(" → ") or p.source ~ " to " ~ p.destination }}</td>
-          <td>{{ p.route[p.position] if p.route else "-" }}</td>
-          <td>{{ p.latency }} ms</td>
-          <td class="{{ p.status }}">{{ p.status }}</td>
-        </tr>
-        {% endfor %}
-      </table>
+    <div>
+      <h1>Packet Routing &amp; Traffic Simulator</h1>
+      <p>Every router buffers packets in a FIFO <b>Queue</b> · routes found by BFS</p>
     </div>
   </div>
-
-  <div>
-    <div class="box">
-      <h2>Send a packet</h2>
-      <form method="post" action="/send">
-        <label>From <select name="source">{{ router_options(source) }}</select>
-          to <select name="destination">{{ router_options(destination) }}</select></label>
-        <label>Priority <select name="priority">
-          {% for number, name in priorities.items() %}
-          <option value="{{ number }}">{{ name }}</option>
-          {% endfor %}
-        </select></label>
-        <label>Algorithm <select name="algorithm"><option>Dijkstra</option><option>BFS</option></select></label>
-        <button>Send</button>
-        <button formaction="/random">Send 10 random</button>
-        <button formaction="/" formmethod="get">Compare routes</button>
-      </form>
-    </div>
-
-    <div class="box">
-      <h2>Routes from {{ source }} to {{ destination }}</h2>
-      {% for name, path, latency in routes %}
-      <p><b>{{ name }}:</b>
-        {% if path %}{{ path|join(" → ") }}<br>{{ path|length - 1 }} hops, {{ latency }} ms
-        {% else %}no route{% endif %}</p>
-      {% endfor %}
-    </div>
-
-    <div class="box">
-      <h2>Change a link</h2>
-      <form method="post" action="/link">
-        <label><select name="a">{{ router_options("R1") }}</select>
-          to <select name="b">{{ router_options("R2") }}</select></label>
-        <label>Latency <input type="number" name="latency" value="5" min="1" max="99" required> ms</label>
-        <button name="action" value="add">Add / update</button>
-        <button name="action" value="remove">Remove</button>
-      </form>
-    </div>
-
-    <div class="box scroll">
-      <h2>Activity log (Linked List)</h2>
-      {% for line in sim.log.to_list() %}
-      <div><small>{{ line }}</small></div>
-      {% else %}
-      <small>Nothing yet. Send a packet, then press Next step.</small>
-      {% endfor %}
+  <div class="controls">
+    <span class="pill" id="status"><i></i><span>Paused</span></span>
+    <span class="pill mono">tick <b id="time">0</b></span>
+    <button class="btn primary" id="play">▶ Play</button>
+    <button class="btn" id="step">Step</button>
+    <button class="btn" id="reset">Reset</button>
+    <div class="segmented" id="speed">
+      <button data-ms="1100">0.5×</button>
+      <button data-ms="650" class="on">1×</button>
+      <button data-ms="320">2×</button>
     </div>
   </div>
-</div>
+</header>
+
+<main>
+  <section class="stats">
+    <div class="stat"><span>Generated</span><b id="s-generated">0</b><small>packets created</small></div>
+    <div class="stat good"><span>Delivered</span><b id="s-delivered">0</b><small>reached destination</small></div>
+    <div class="stat bad"><span>Dropped</span><b id="s-dropped">0</b><small>queue full or no route</small></div>
+    <div class="stat accent"><span>Waiting</span><b id="s-waiting">0</b><small>inside router queues</small></div>
+    <div class="stat"><span>Avg delay</span><b id="s-delay">0</b><small>ticks per delivery</small></div>
+    <div class="stat"><span>Delivery rate</span><b id="s-rate">0%</b><small>of finished packets</small></div>
+  </section>
+
+  <div class="layout">
+    <div class="col">
+      <section class="card">
+        <div class="card-head">
+          <h2>Network</h2>
+          <span class="hint">Click a router to look inside its queue · click a link to take it down</span>
+        </div>
+        <svg id="net" viewBox="0 0 950 520">
+          <defs>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="4" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <g id="g-links"></g>
+          <g id="g-route"></g>
+          <g id="g-nodes"></g>
+          <g id="g-fx"></g>
+        </svg>
+        <div class="legend" id="legend"></div>
+      </section>
+
+      <div class="split">
+        <section class="card">
+          <div class="card-head">
+            <h2>Inside <span id="insp-name">R1</span>'s queue</h2>
+            <span class="hint mono" id="insp-meta"></span>
+          </div>
+          <p class="explain">The queue is a <b>circular array</b>. <b class="f">F</b> marks the
+            front (next packet to leave), <b class="r">R</b> the rear (newest packet).
+            A new packet goes in slot <span class="mono">(front + size) % capacity</span>.</p>
+          <div class="array" id="array"></div>
+          <div class="order" id="order"></div>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>Traffic over time</h2>
+            <span class="hint"><i class="dot accent"></i>waiting <i class="dot bad"></i>dropped</span>
+          </div>
+          <svg id="chart" viewBox="0 0 400 170" preserveAspectRatio="none"></svg>
+          <div class="chart-foot mono"><span>last 60 ticks</span><span id="chart-max"></span></div>
+        </section>
+      </div>
+    </div>
+
+    <aside class="col">
+      <section class="card">
+        <div class="card-head"><h2>Send packets</h2></div>
+        <div class="row">
+          <label>From<select id="src"></select></label>
+          <button class="swap" id="swap" title="Swap">⇄</button>
+          <label>To<select id="dst"></select></label>
+        </div>
+        <div class="row buttons">
+          <button class="btn primary" data-count="1">Send 1</button>
+          <button class="btn" data-count="5">Burst ×5</button>
+          <button class="btn ghost" id="show-route">Show route</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>Traffic settings</h2></div>
+        <label class="slider">Random traffic <b id="v-traffic"></b>
+          <input type="range" id="traffic" min="0" max="6"></label>
+        <label class="slider">Queue capacity <b id="v-capacity"></b>
+          <input type="range" id="capacity" min="1" max="10"></label>
+        <label class="slider">Router speed <b id="v-rate"></b>
+          <input type="range" id="rate" min="1" max="3"></label>
+      </section>
+
+      <section class="card" id="route-card" hidden>
+        <div class="card-head">
+          <h2>BFS route</h2>
+          <button class="link-btn" id="clear-route">clear</button>
+        </div>
+        <div class="path" id="path"></div>
+        <table class="trace">
+          <thead><tr><th>#</th><th>Dequeue</th><th>Enqueue</th><th>Queue (front → rear)</th></tr></thead>
+          <tbody id="trace"></tbody>
+        </table>
+      </section>
+
+      <section class="card grow">
+        <div class="card-head"><h2>Activity</h2><span class="hint" id="log-count"></span></div>
+        <ul class="log" id="log"></ul>
+      </section>
+    </aside>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

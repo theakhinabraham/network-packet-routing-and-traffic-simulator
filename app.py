@@ -1,82 +1,90 @@
-"""Web page for the simulator. Run with: python app.py"""
+"""Web server for the simulator. Run with: python app.py"""
 
-from flask import Flask, redirect, render_template, request
+from flask import Flask, abort, jsonify, render_template, request
 
-from routing import bfs, dijkstra, path_latency
-from simulator import BUFFER_CAPACITY, PRIORITIES, ROUTERS, Simulator
+from network import ROUTERS
+from simulator import Simulator
 
 app = Flask(__name__)
 simulator = Simulator()
 
-# Where each router is drawn on the page (x, y)
-POSITIONS = {
-    "R1": (50, 160), "R2": (200, 50), "R3": (420, 50),
-    "R4": (200, 270), "R5": (420, 270), "R6": (570, 160),
-}
+
+def field_value(field):
+    data = request.get_json(silent=True)
+    return data.get(field) if isinstance(data, dict) else None
+
+
+def router_name(field):
+    name = field_value(field)
+    if name not in ROUTERS:
+        abort(400, f"Unknown router: {name}")
+    return name
+
+
+def number(field, low, high):
+    value = field_value(field)
+    if not isinstance(value, int) or not low <= value <= high:
+        abort(400, f"{field} must be a whole number from {low} to {high}")
+    return value
 
 
 @app.get("/")
 def home():
-    # Compare both algorithms for the selected source and destination
-    source = request.args.get("source", "R1")
-    destination = request.args.get("destination", "R6")
-    if source not in ROUTERS or destination not in ROUTERS:
-        return "Unknown router", 400
-    routes = []
-    for name, find_route in (("BFS", bfs), ("Dijkstra", dijkstra)):
-        path = find_route(simulator.graph, source, destination)
-        latency = path_latency(simulator.graph, path) if path else 0
-        routes.append((name, path, latency))
-
-    return render_template(
-        "index.html", sim=simulator, positions=POSITIONS, routes=routes,
-        source=source, destination=destination,
-        priorities=PRIORITIES, capacity=BUFFER_CAPACITY)
+    return render_template("index.html")
 
 
-@app.post("/send")
-def send():
-    source = request.form["source"]
-    destination = request.form["destination"]
-    if source not in ROUTERS or destination not in ROUTERS:
-        return "Unknown router", 400
-    if source != destination:
-        simulator.send_packet(source, destination,
-                              int(request.form["priority"]),
-                              request.form["algorithm"])
-    return redirect(f"/?source={source}&destination={destination}")
+@app.get("/api/state")
+def state():
+    return jsonify(simulator.state())
 
 
-@app.post("/random")
-def send_random():
-    simulator.send_random_packets(10, request.form["algorithm"])
-    return redirect("/")
-
-
-@app.post("/step")
+@app.post("/api/step")
 def step():
     simulator.step()
-    return redirect("/")
+    return jsonify(simulator.state())
 
 
-@app.post("/link")
-def change_link():
-    a, b = request.form["a"], request.form["b"]
-    if a not in ROUTERS or b not in ROUTERS:
-        return "Unknown router", 400
-    if request.form["action"] == "remove":
-        simulator.graph.remove_edge(a, b)
-    elif a != b:
-        latency = max(1, int(request.form["latency"]))
-        simulator.graph.add_edge(a, b, latency)
-    return redirect("/")
+@app.post("/api/send")
+def send():
+    source, destination = router_name("source"), router_name("destination")
+    if source == destination:
+        abort(400, "Source and destination must be different")
+    simulator.send(source, destination, number("count", 1, 10))
+    return jsonify(simulator.state())
 
 
-@app.post("/reset")
+@app.post("/api/route")
+def route():
+    path, trace = simulator.find_route(router_name("source"),
+                                       router_name("destination"))
+    return jsonify({"path": path, "trace": trace})
+
+
+@app.post("/api/link")
+def link():
+    a, b = router_name("a"), router_name("b")
+    if (a, b) not in simulator.links and (b, a) not in simulator.links:
+        abort(400, "There is no link between these routers")
+    simulator.toggle_link(a, b)
+    return jsonify(simulator.state())
+
+
+@app.post("/api/settings")
+def settings():
+    simulator.traffic = number("traffic", 0, 6)
+    simulator.rate = number("rate", 1, 3)
+    capacity = number("capacity", 1, 10)
+    if capacity != simulator.capacity:
+        simulator.set_capacity(capacity)
+    return jsonify(simulator.state())
+
+
+@app.post("/api/reset")
 def reset():
     global simulator
-    simulator = Simulator()
-    return redirect("/")
+    settings = simulator.state()["settings"]
+    simulator = Simulator(**settings)
+    return jsonify(simulator.state())
 
 
 if __name__ == "__main__":

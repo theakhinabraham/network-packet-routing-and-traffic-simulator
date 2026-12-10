@@ -1,6 +1,6 @@
 # Network Packet Routing and Traffic Simulator
 
-MCA Semester 1 Data Structures mini project. It simulates packets moving through a small network of routers, using data structures written from scratch in Python. No real network traffic is sent.
+MCA Data Structures mini project. It simulates packets travelling through a network of 8 routers. The whole project is built around **one data structure, the Queue**, written from scratch in Python. No real network traffic is sent.
 
 ![Screenshot of the simulator](docs/screenshot.png)
 
@@ -17,42 +17,57 @@ python app.py
 
 Open http://127.0.0.1:8000 in a browser. To run the tests: `python -m unittest`
 
+## Using it
+
+- **Play / Step:** run the simulation tick by tick and watch packets move between routers. Keyboard shortcuts: Space plays or pauses, S steps.
+- **Send packets:** send 1 or 5 packets between two routers. **Show route** displays the BFS route, along with a table of every enqueue and dequeue BFS made.
+- **Traffic settings:** change random traffic, queue capacity and router speed. Raise the traffic or lower the capacity to cause congestion and dropped packets.
+- **Click a router** to see its queue as a circular array, with front (F) and rear (R) markers.
+- **Click a link** to take it down or bring it back up. Packets automatically route around a link that is down.
+
 ## Files
 
 | File | Contents |
 |---|---|
-| `data_structures.py` | Linked List, Queue, Priority Queue, Graph |
-| `routing.py` | BFS and Dijkstra |
-| `simulator.py` | Packets, routers and the simulation steps |
-| `app.py`, `templates/index.html` | The web page (Flask) |
+| `packet_queue.py` | The Queue (circular array) |
+| `network.py` | Routers, links and Breadth-First Search |
+| `simulator.py` | Packets, router buffers and the steps of the simulation |
+| `app.py` | Flask web server with a small JSON API |
+| `templates/index.html`, `static/` | The web page: layout, styles and animation |
 | `test_project.py` | Tests |
 
-## Data structures used
+## The Queue
 
-V = routers, E = links, n = items stored.
+A queue is First In, First Out: the first packet to arrive is the first to leave.
 
-| Structure | Used for | Time complexity |
+It is stored as a **circular array** of fixed size:
+
+- `front` is the index of the oldest item.
+- A new item is written at index `(front + size) % capacity`. When it reaches the end of the array, writing wraps around to index 0, so freed space is reused without shifting any items.
+
+| Operation | What it does | Time |
 |---|---|---|
-| Graph (adjacency list) | Routers and links | Add, update or remove a link: O(1) |
-| Queue (linked nodes) | Packets arriving at a router; BFS | Enqueue, dequeue: O(1) |
-| Priority Queue (binary min-heap) | Choosing the next packet to send; Dijkstra | Insert, remove: O(log n) |
-| Linked List | Activity log | Insert at front: O(1), traverse: O(n) |
+| `enqueue(item)` | Add at the rear (error if full) | O(1) |
+| `dequeue()` | Remove from the front (error if empty) | O(1) |
+| `peek()` | Look at the front item | O(1) |
+| `is_empty()`, `is_full()` | Check the size | O(1) |
+| `to_list()` | Items from front to rear | O(n) |
 
-## Routing algorithms
+Space: O(capacity).
 
-- **BFS** finds the route with the fewest hops: O(V + E).
-- **Dijkstra** finds the route with the lowest total latency: O((V + E) log V).
+### Where the Queue is used
 
-From R1 to R6, BFS gives R1 → R2 → R6 (2 hops, 19 ms), while Dijkstra gives R1 → R4 → R5 → R6 (3 hops, 9 ms).
+1. **Router buffers.** Each router has a queue of fixed capacity. Arriving packets are enqueued. If the queue is full, the packet is **dropped**, which is how congestion works in real routers.
+2. **Breadth-First Search (BFS).** BFS uses a queue to visit routers in order of distance, so the first time it reaches the destination, it has found the route with the fewest hops. Time: O(V + E), where V is the number of routers and E the number of links.
 
-## How the simulation works
+## How a tick works
 
-1. A new packet gets a route from BFS or Dijkstra and enters the buffer of its first router.
-2. On each step, every router moves its buffered packets into its priority queue and sends the most important one to the next router. Packets with equal priority go in arrival order.
-3. A packet is **delivered** when it reaches its destination.
-4. A packet is **dropped** if the router is full (5 packets), there is no route, or a link on its route was removed.
+1. Every router dequeues up to *router speed* packets from the front of its queue.
+2. Each of those packets moves one hop. The next router is found with BFS from the packet's current router, so a packet adapts if a link goes down. If there is no route at all, the packet is dropped.
+3. A packet that reaches its destination is **delivered**. Any other packet is enqueued at the next router, or dropped if that router's queue is full.
+4. New random packets are created and enqueued at their source routers. They start moving in the next tick.
 
-A hop always takes one step. Link latency is added to the packet's total, but does not change how many steps it takes.
+**Avg delay** is the average number of ticks from a packet's creation to its delivery. **Delivery rate** is delivered ÷ (delivered + dropped).
 
 ## License
 
